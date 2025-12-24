@@ -1,0 +1,123 @@
+import React, { useRef, useMemo, useState, useEffect } from 'react';
+import { Canvas, useFrame } from '@react-three/fiber';
+import { Float, Environment, PerspectiveCamera, useGLTF } from '@react-three/drei';
+import * as THREE from 'three';
+import { EffectComposer, Bloom, Noise, Vignette } from '@react-three/postprocessing';
+
+const COUNT = 5000; // 粒子与装饰物总数
+
+const ArixInteractiveTree = () => {
+  const [isScattered, setIsScattered] = useState(false);
+  const meshRef = useRef<THREE.InstancedMesh>(null!);
+  const particlesRef = useRef<THREE.Points>(null!);
+  
+  // 1. 初始化数据：双位置与物理状态
+  const data = useMemo(() => {
+    const temp = [];
+    for (let i = 0; i < COUNT; i++) {
+      const treePos = generateTreePosition(i, COUNT);
+      const scatterPos = new THREE.Vector3(
+        (Math.random() - 0.5) * 20,
+        (Math.random() - 0.5) * 20,
+        (Math.random() - 0.5) * 20
+      );
+      temp.push({
+        treePos,
+        scatterPos,
+        currentPos: treePos.clone(),
+        velocity: new THREE.Vector3(),
+        angularVel: new THREE.Vector3(Math.random(), Math.random(), Math.random()),
+        weight: Math.random() > 0.8 ? 2.0 : 0.5, // 礼物盒重，小灯轻
+      });
+    }
+    return temp;
+  }, []);
+
+  // 2. 物理与动画循环
+  useFrame((state, delta) => {
+    const t = state.clock.getElapsedTime();
+    const dummy = new THREE.Object3D();
+
+    data.forEach((item, i) => {
+      if (isScattered) {
+        // EXPLODING 逻辑：向外爆发力 + 阻尼
+        const force = item.currentPos.clone().normalize().multiplyScalar(0.1 * item.weight);
+        item.velocity.add(force);
+        item.velocity.multiplyScalar(0.95); // 阻尼
+        item.currentPos.add(item.velocity);
+        
+        // 随机漂浮旋转
+        dummy.rotation.x += item.angularVel.x * delta;
+      } else {
+        // REASSEMBLING 逻辑：平滑插值回原位
+        item.currentPos.lerp(item.treePos, 0.08);
+        item.velocity.set(0, 0, 0);
+        dummy.rotation.set(0, 0, 0);
+      }
+
+      dummy.position.copy(item.currentPos);
+      dummy.updateMatrix();
+      meshRef.current.setMatrixAt(i, dummy.matrix);
+    });
+
+    meshRef.current.instanceMatrix.needsUpdate = true;
+    
+    // 更新粒子 Shader 的 Uniforms
+    (particlesRef.current.material as THREE.ShaderMaterial).uniforms.uProgress.value = 
+      THREE.MathUtils.lerp((particlesRef.current.material as THREE.ShaderMaterial).uniforms.uProgress.value, isScattered ? 1 : 0, 0.05);
+    (particlesRef.current.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
+  });
+
+  return (
+    <group onClick={() => setIsScattered(!isScattered)}>
+      {/* 针叶粒子层 */}
+      <points ref={particlesRef}>
+        <bufferGeometry>
+          {/* 这里注入 aScatterPos 等 attribute */}
+        </bufferGeometry>
+        <shaderMaterial 
+          vertexShader={/* 上述 VS */} 
+          fragmentShader={/* 上述 FS */} 
+          transparent 
+          blending={THREE.AdditiveBlending}
+        />
+      </points>
+
+      {/* 装饰物系统 - InstancedMesh */}
+      <instancedMesh ref={meshRef} args={[undefined, undefined, COUNT]}>
+        <boxGeometry args={[0.2, 0.2, 0.2]} /> {/* 简化替代，实际可根据 weight 切换 Geometry */}
+        <meshStandardMaterial 
+          color="#FFD700" 
+          metalness={1} 
+          roughness={0.1} 
+          envMapIntensity={2} 
+        />
+      </instancedMesh>
+    </group>
+  );
+};
+
+// 4. 场景渲染器
+export default function ArixApp() {
+  return (
+    <div className="w-full h-screen bg-[#020d08]">
+      <Canvas shadows>
+        <PerspectiveCamera makeDefault position={[0, 5, 15]} />
+        <Environment preset="night" />
+        
+        <ArixInteractiveTree />
+
+        <EffectComposer>
+          <Bloom luminanceThreshold={0.5} intensity={2.0} levels={9} mipmapBlur />
+          <Noise opacity={0.08} />
+          <Vignette eskil={false} offset={0.1} darkness={1.1} />
+        </EffectComposer>
+      </Canvas>
+      
+      {/* 交互提示 */}
+      <div className="absolute bottom-10 left-1/2 -translate-x-1/2 text-[#FFD700] tracking-widest font-serif pointer-events-none">
+        CLICK TO DECONSTRUCT THE LUXURY
+      </div>
+    </div>
+  );
+}
